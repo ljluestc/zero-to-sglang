@@ -144,5 +144,15 @@ class TestComponents(unittest.TestCase):
                 tr.finish()
 
 
+@unittest.skipIf(torch is None or not HAS_SWANLAB, "需要 PyTorch 和 swanlab")
+class TestSwanLabPage(unittest.TestCase):
+    """Diy-LLM《SwanLab 使用介绍》里的用法逐条跑（verify_swanlab.py）。"""
+
+    def test_page_usages(self):
+        import verify_swanlab
+
+        self.assertEqual(verify_swanlab.main(), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

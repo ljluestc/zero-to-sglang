@@ -6,10 +6,11 @@
 #   SKIP_INSTALL=1 bash run.sh   # 已有装好 torch 的 python（RunPod 官方 PyTorch 镜像就是），直接跑
 #   SWANLAB_MODE=online bash run.sh   # 先 swanlab login，结果直接上云
 set -euo pipefail
+export PYTHONUNBUFFERED=1
 cd "$(dirname "$0")"
 
 PY=${PY:-python3}
-SWANLAB_MODE=${SWANLAB_MODE:-offline}   # offline 不需要账号；之后可以 swanlab sync 上传或 swanlab watch 本地看
+SWANLAB_MODE=${SWANLAB_MODE:-local}   # local 不需要账号，swanlab watch 本地看；offline 只能 swanlab sync 上传，watch 看不了
 
 if [[ -z "${SKIP_INSTALL:-}" ]]; then
   if [[ -z "${TORCH_INDEX:-}" ]]; then
@@ -31,6 +32,7 @@ mkdir -p "$OUT"
   > "$OUT/gpu.txt" 2>&1 || true
 
 "$PY" -m unittest -v test_transformer_ch1.py 2>&1 | tee "$OUT/unittest.log"
+"$PY" verify_swanlab.py 2>&1 | grep -E '^(\[swanlab\]|swanlab [0-9])' | tee "$OUT/swanlab_check.log"
 "$PY" transformer_ch1.py all --swanlab-mode "$SWANLAB_MODE" --logdir "$OUT/swanlog" \
   --json "$OUT/result.json" ${RUN_TAG:+--tag "$RUN_TAG"} 2>&1 | tee "$OUT/run.log"
 for s in 1 2; do

@@ -237,7 +237,8 @@ def heatmap_uint8(t: torch.Tensor, scale: int = 4):
 class Tracker:
     """SwanLab 的一层薄包装：mode=disabled 或没装 swanlab 时什么都不做。"""
 
-    def __init__(self, mode: str, project: str, name: str, config: dict, logdir: str, tags: list[str]):
+    def __init__(self, mode: str, project: str, name: str, config: dict, logdir: str, tags: list[str],
+                 description: str = ""):
         self.run = None
         self.sw = None
         self.no_media = False
@@ -249,8 +250,9 @@ class Tracker:
             print("[swanlab] 未安装，跳过记录（pip install swanlab）", file=sys.stderr)
             return
         self.sw = swanlab
-        self.run = swanlab.init(project=project, experiment_name=name, config=config,
-                                mode=mode, logdir=logdir, tags=tags)
+        # 参数名和 Diy-LLM 的 SwanLab 介绍保持一致（experiment_name / logdir），0.10 里仍然有效
+        self.run = swanlab.init(project=project, experiment_name=name, description=description or None,
+                                config=config, mode=mode, logdir=logdir, tags=tags)
 
     def log(self, data: dict, step: int | None = None) -> None:
         if self.run is not None:
@@ -266,6 +268,10 @@ class Tracker:
             print("[swanlab] 缺 Pillow，跳过图片记录（pip install 'swanlab[media]'）", file=sys.stderr)
             return
         self.sw.log({key: img}, step=step)
+
+    def text(self, key: str, content: str, step: int | None = None) -> None:
+        if self.run is not None:
+            self.sw.log({key: self.sw.Text(content)}, step=step)
 
     def finish(self) -> None:
         if self.run is not None:
@@ -486,6 +492,16 @@ def run_train(device: torch.device, cfg: TrainConfig, tracker: Tracker | None = 
     attn = model.blocks[-1].attn.last_attn[0, 0]
     tracker.image("viz/attention_last_layer_head0", heatmap_uint8(attn, scale=16),
                   "最后一层 head0 注意力：行=query 位置，列=key 位置", step=cfg.steps)
+    # 几条样例预测，记成文本，方便在面板里直接看模型输出
+    samples, _ = make_batch(4, cfg.n_digits, torch.Generator().manual_seed(2), device)
+    with torch.no_grad():
+        pred = model(samples).argmax(-1)[:, cfg.n_digits:]
+    lines = []
+    for src, out in zip(samples[:, : cfg.n_digits].tolist(), pred.tolist()):
+        want = src[::-1]
+        lines.append(f"输入 {''.join(map(str, src))} | 期望 {''.join(map(str, want))} | "
+                     f"输出 {''.join(map(str, out))} {'✓' if out == want else '✗'}")
+    tracker.text("viz/samples", "\n".join(lines), step=cfg.steps)
     sync(device)
     return {"final": history[-1], "history": history, "wall_s": time.perf_counter() - t0,
             "params": sum(p.numel() for p in model.parameters()), "model": model}
@@ -547,9 +563,11 @@ def main(argv=None) -> int:
         for use_pe in variants:
             cfg = TrainConfig(steps=args.steps, seed=args.seed, use_pe=use_pe, lr_scale=args.lr_scale)
             name = f"reverse-{'pe' if use_pe else 'nope'}-{env['backend']}-seed{args.seed}"
+            desc = (f"第 1 章倒序任务，{'带' if use_pe else '去掉'}正余弦位置编码，"
+                    f"{env['device_name']}（{env['backend']}）")
             tracker = Tracker(args.swanlab_mode, args.swanlab_project, name,
                               {**asdict(cfg), **{f"env/{k}": v for k, v in env.items()}},
-                              args.logdir, tags + ["pe" if use_pe else "no-pe"])
+                              args.logdir, tags + ["pe" if use_pe else "no-pe"], description=desc)
             if "bench" in out:
                 for r in out["bench"]:
                     tracker.log({f"bench/{r['dtype']}_tokens_per_s": r["tokens_per_s"],
