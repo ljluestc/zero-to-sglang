@@ -129,6 +129,20 @@ class TestComponents(unittest.TestCase):
             runs = [p for p in os.listdir(d) if p.startswith("run-")]
             self.assertEqual(len(runs), 1, os.listdir(d))
 
+    @unittest.skipUnless(HAS_SWANLAB, "没装 swanlab")
+    def test_tracker_skips_images_without_pillow(self):
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as d:
+            tr = self.m.Tracker("offline", "unittest", "no-pillow", {}, d, [])
+            try:
+                with mock.patch.object(tr.sw, "Image", side_effect=ImportError("no PIL")):
+                    tr.image("viz/x", self.m.heatmap_uint8(torch.eye(4)), "x", step=0)
+                self.assertTrue(tr.no_media)
+                tr.log({"a": 1.0}, step=1)  # 标量照常记录
+            finally:
+                tr.finish()
+
 
 if __name__ == "__main__":
     unittest.main()

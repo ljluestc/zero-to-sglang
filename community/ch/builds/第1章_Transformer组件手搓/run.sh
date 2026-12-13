@@ -21,7 +21,7 @@ if [[ -z "${SKIP_INSTALL:-}" ]]; then
   PY=.venv/bin/python
   "$PY" -m pip install -q --upgrade pip
   "$PY" -m pip install -q --index-url "$TORCH_INDEX" torch
-  "$PY" -m pip install -q 'swanlab[dashboard]' numpy
+  "$PY" -m pip install -q 'swanlab[dashboard,media]' numpy
 fi
 
 BACKEND=$("$PY" -c "import torch;print('rocm' if torch.version.hip else ('cuda' if torch.cuda.is_available() else 'cpu'))")

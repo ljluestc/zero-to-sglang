@@ -240,6 +240,7 @@ class Tracker:
     def __init__(self, mode: str, project: str, name: str, config: dict, logdir: str, tags: list[str]):
         self.run = None
         self.sw = None
+        self.no_media = False
         if mode == "disabled":
             return
         try:
@@ -256,8 +257,15 @@ class Tracker:
             self.sw.log(data, step=step)
 
     def image(self, key: str, arr, caption: str, step: int | None = None) -> None:
-        if self.run is not None:
-            self.sw.log({key: self.sw.Image(arr, caption=caption)}, step=step)
+        if self.run is None or self.no_media:
+            return
+        try:
+            img = self.sw.Image(arr, caption=caption)
+        except ImportError:  # swanlab.Image 依赖 Pillow，只装了 swanlab 本体时没有
+            self.no_media = True
+            print("[swanlab] 缺 Pillow，跳过图片记录（pip install 'swanlab[media]'）", file=sys.stderr)
+            return
+        self.sw.log({key: img}, step=step)
 
     def finish(self) -> None:
         if self.run is not None:
