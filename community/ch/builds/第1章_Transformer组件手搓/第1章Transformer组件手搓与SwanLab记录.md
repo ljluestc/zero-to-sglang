@@ -33,7 +33,7 @@ bash run.sh
 TORCH_INDEX=https://rocm.nightlies.amd.com/v2/gfx1151/ bash run.sh
 
 # 方式二：已经有装好 PyTorch 的环境
-pip install 'swanlab[dashboard]'
+pip install 'swanlab[dashboard,media]'
 python -m unittest -v test_transformer_ch1.py
 python transformer_ch1.py check                       # 对数
 python transformer_ch1.py bench                       # 测速
@@ -53,7 +53,7 @@ SwanLab 四种模式：`local` 需要 `swanlab[dashboard]`，用 `swanlab watch`
 ```bash
 git clone -b community/ch1-build-amd https://github.com/<你的用户名>/zero-to-sglang.git
 cd zero-to-sglang/community/ch/builds/第1章_Transformer组件手搓
-pip install 'swanlab[dashboard]'
+pip install 'swanlab[dashboard,media]'
 SKIP_INSTALL=1 RUN_TAG=runpod-mi300x bash run.sh
 ```
 
@@ -114,7 +114,8 @@ BF16 比 FP32 快约 2.5 倍。测的时候机器上还跑着别的服务（负�
 1. **SwanLab `local` 模式要装 dashboard。** 只 `pip install swanlab` 时，`mode="local"` 会报 `ImportError: Please install swanboard to use 'local' mode`，数据照样写下来，但 `swanlab watch` 用不了。装 `swanlab[dashboard]`，或者改用 `offline`。
 2. **论文的学习率在小模型上末段震荡。** 直接用论文公式（系数 1.0）时，$d_{model}=128$ 的峰值学习率约 0.0063，1500 步时 `seq_acc` 在 0.88 到 0.97 之间来回跳；系数降到 0.5 并训练 2000 步后稳定。
 3. **和 `nn.TransformerEncoderLayer` 对数要关快速路径。** 推理模式下它会走融合实现，ROCm 上还会提示 “Mem Efficient attention on Current AMD GPU is still experimental”。代码里用 `torch.backends.mha.set_fastpath_enabled(False)` 关掉再比。
-4. **CPU 线程打架。** 机器负载高时，ROCm 版 PyTorch 在 CPU 上跑单测很慢（14 个用例 300 多秒）；设 `OMP_NUM_THREADS=8` 后，CPU 版 PyTorch 2.4 秒跑完。
+4. **记图片要装 `swanlab[media]`。** `swanlab.Image` 依赖 Pillow，只装 `swanlab` 本体时会报 `The 'PIL' feature requires additional dependencies`。本地因为装了 matplotlib 顺带有 Pillow 没发现，在干净的 CI 环境里才暴露。现在缺 Pillow 时只跳过图片、照常记标量。
+5. **CPU 线程打架。** 机器负载高时，ROCm 版 PyTorch 在 CPU 上跑单测很慢（14 个用例 300 多秒）；设 `OMP_NUM_THREADS=8` 后，CPU 版 PyTorch 2.4 秒跑完。
 
 ## 参考资料
 
