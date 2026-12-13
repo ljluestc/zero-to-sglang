@@ -6,7 +6,7 @@
 2. **测速**：论文参数（$d_{model}=512, h=8, d_{ff}=2048, N=6$）下前向一次多久；
 3. **训练**：用这些组件拼一个只有解码器的小模型，学“把 8 位数字倒过来写”，再把位置编码去掉做对照，看 4.1 节那句“自注意力本身不具备对输入顺序的感知能力”到底有多大影响。
 
-曲线和图都记到 [SwanLab](https://docs.swanlab.cn)，用法参考 [Diy-LLM 的 SwanLab 使用介绍](https://datawhalechina.github.io/diy-llm/chapter1/swanlab%E4%BD%BF%E7%94%A8%E4%BB%8B%E7%BB%8D.html)。
+曲线、图、样例输出都记到 [SwanLab](https://docs.swanlab.cn)。另外用 `verify_swanlab.py` 把下面这篇介绍里的用法逐条跑了一遍，用法参考 [Diy-LLM 的 SwanLab 使用介绍](https://datawhalechina.github.io/diy-llm/chapter1/swanlab%E4%BD%BF%E7%94%A8%E4%BB%8B%E7%BB%8D.html)。
 
 ## 环境
 
@@ -18,7 +18,7 @@
 | Python | 3.12.14 |
 | SwanLab | 0.10.7 |
 | SGLang | 本记录不涉及 SGLang，只用 PyTorch |
-| 代码 | 本目录 `transformer_ch1.py`、`test_transformer_ch1.py`、`run.sh` |
+| 代码 | 本目录 `transformer_ch1.py`、`verify_swanlab.py`、`test_transformer_ch1.py`、`run.sh` |
 
 ## 怎么跑
 
@@ -35,6 +35,7 @@ TORCH_INDEX=https://rocm.nightlies.amd.com/v2/gfx1151/ bash run.sh
 # 方式二：已经有装好 PyTorch 的环境
 pip install 'swanlab[dashboard,media]'
 python -m unittest -v test_transformer_ch1.py
+python verify_swanlab.py                              # SwanLab 介绍里的用法逐条检查
 python transformer_ch1.py check                       # 对数
 python transformer_ch1.py bench                       # 测速
 python transformer_ch1.py train --swanlab-mode local  # 训练，带位置编码
@@ -44,7 +45,30 @@ swanlab watch ./swanlog                               # 浏览器打开 http://1
 
 AMD 的 ROCm 版 PyTorch 也是通过 `torch.cuda` 调用 GPU，所以代码里不用区分厂商，`--device cuda` 在 AMD 上同样成立。
 
-SwanLab 四种模式：`local` 需要 `swanlab[dashboard]`，用 `swanlab watch` 本地看；`offline` 只写文件，之后 `swanlab sync` 上传；`online` 要先 `swanlab login`；`disabled` 不记录。`run.sh` 默认用 `offline`，不需要账号。
+SwanLab 四种模式：`local` 需要 `swanlab[dashboard]`，用 `swanlab watch` 本地看；`offline` 只写文件，之后 `swanlab sync` 上传；`online` 要先 `swanlab login`；`disabled` 不记录。`run.sh` 默认用 `local`，不需要账号。
+
+### SwanLab 用法逐条检查
+
+`verify_swanlab.py` 按介绍页的写法（参数名照抄 `experiment_name`、`logdir`）跑一遍，每条都核对结果，而不只是“没报错”：
+
+```text
+swanlab 0.10.7
+[swanlab] PASS init/log/media/reinit  2 个实验，媒体文件 ['.png', '.txt', '.wav']
+[swanlab] PASS config(YAML)           config 读回 {'model': 'Qwen2.5-Math-1.5B', 'learning_rate': 2e-05, 'batch_size': 64}
+[swanlab] PASS disabled               没有写任何 run 目录
+[swanlab] PASS offline                写出 run-20261213_095312-2add79ru
+[swanlab] PASS watch                  http://127.0.0.1:36307 列出 ['qwen-sft-v2', 'qwen-sft-v3']
+[swanlab] SKIP sync                   SKIP（没设 SWANLAB_API_KEY）
+```
+
+| 检查 | 对应介绍页 | 怎么判定 |
+|------|-----------|---------|
+| init/log/media/reinit | `swanlab.init` 各参数、`swanlab.log` 带 step 和 `/` 分组、Image/Text/Audio、Jupyter 里 `finish` 后再 `init` | 两个实验都落盘，`media/` 下有 png、txt、wav |
+| config(YAML) | config 可以传 YAML 文件路径 | 从 `run.config` 读回的值和文件一致 |
+| disabled | `mode="disabled"` | 日志目录里没有 run |
+| offline | `mode="offline"` | 写出一个 run，可以 `swanlab sync` |
+| watch | `mode="local"` + `swanlab watch` | 起服务后请求它的 `/api/v1/project`，实验名和描述都对得上 |
+| sync | `swanlab sync` | 设了 `SWANLAB_API_KEY` 才跑 |
 
 ### RunPod（AMD MI300X）
 
@@ -60,6 +84,8 @@ SKIP_INSTALL=1 RUN_TAG=runpod-mi300x bash run.sh
 远程机器上看曲线，用 SSH 端口转发把 5092 拿回本地，再在机器上 `swanlab watch results/<目录>/swanlog`；或者 `swanlab login` 后 `swanlab sync results/<目录>/swanlog/run-*` 传到云端。
 
 ## 结果（本地 Radeon 8060S）
+
+下面的数字来自 `OMP_NUM_THREADS=8 SKIP_INSTALL=1 PY=<ROCm 环境的 python> bash run.sh`，完整日志在 `results/` 下（没有提交）：16 个单测全部通过，SwanLab 检查 5 项通过、1 项（sync）跳过。
 
 ### 对数
 
@@ -81,11 +107,13 @@ SKIP_INSTALL=1 RUN_TAG=runpod-mi300x bash run.sh
 $B=8, L=256$，6 层，只做前向：
 
 ```text
-[bench] float32   B=8 L=256 N=6  27.07 ms  75642 tok/s  3.09 TFLOP/s
+[bench] float32   B=8 L=256 N=6  27.07 ms  75642 tok/s  3.09 TFLOP/s     # 第一次
 [bench] bfloat16  B=8 L=256 N=6  10.79 ms  189797 tok/s  7.76 TFLOP/s
+[bench] float32   B=8 L=256 N=6  50.72 ms  40378 tok/s  1.65 TFLOP/s     # run.sh 那次
+[bench] bfloat16  B=8 L=256 N=6  12.19 ms  167954 tok/s  6.87 TFLOP/s
 ```
 
-BF16 比 FP32 快约 2.5 倍。测的时候机器上还跑着别的服务（负载均值在 50 左右），数字只当量级参考。
+BF16 比 FP32 快 2.5 到 4 倍。测的时候机器上还跑着别的服务（负载均值在 50 左右），两次 FP32 差了将近一倍，数字只当量级参考。
 
 ### 训练：位置编码去掉会怎样
 
@@ -93,11 +121,13 @@ BF16 比 FP32 快约 2.5 倍。测的时候机器上还跑着别的服务（负�
 
 | seed | 有 PE：token 准确率 | 有 PE：整串全对 | 无 PE：token 准确率 | 无 PE：整串全对 |
 |------|------|------|------|------|
-| 0 | 0.996 | 0.968 | 0.784 | 0.145 |
-| 1 | 0.994 | 0.952 | 0.790 | 0.140 |
-| 2 | 0.999 | 0.996 | 0.824 | 0.194 |
+| 0 | 0.999 | 0.994 | 0.808 | 0.172 |
+| 1 | 0.999 | 0.992 | 0.790 | 0.140 |
+| 2 | 0.994 | 0.949 | 0.843 | 0.217 |
 
-每组训练在这块核显上 16 秒左右。
+每组训练在这块核显上 14 到 50 秒（同样受机器负载影响）。
+
+同一个 seed 两次跑的结果不完全一样：第一次单独跑 `train` 时，有 PE 的三个 seed 整串全对是 0.968 / 0.952 / 0.996。GPU 上反向传播的一些归约用原子加，顺序不固定，误差在训练里被放大。所以只看三个 seed 的范围：有 PE 在 0.95 到 0.99，无 PE 在 0.14 到 0.22，两组之间的差距远大于组内波动。
 
 <img src="./images/1-attention-pe-vs-nope.png" alt="有无位置编码时最后一层注意力对比" width="800">
 
@@ -111,11 +141,13 @@ BF16 比 FP32 快约 2.5 倍。测的时候机器上还跑着别的服务（负�
 
 ## 踩到的坑
 
-1. **SwanLab `local` 模式要装 dashboard。** 只 `pip install swanlab` 时，`mode="local"` 会报 `ImportError: Please install swanboard to use 'local' mode`，数据照样写下来，但 `swanlab watch` 用不了。装 `swanlab[dashboard]`，或者改用 `offline`。
+1. **SwanLab `local` 模式要装 dashboard。** 只 `pip install swanlab` 时，`mode="local"` 会报 `ImportError: Please install swanboard to use 'local' mode`，数据照样写下来，但 `swanlab watch` 用不了。装 `swanlab[dashboard]`；或者改用 `offline`，但那样只能 `swanlab sync` 上传后看（见第 4 条）。
 2. **论文的学习率在小模型上末段震荡。** 直接用论文公式（系数 1.0）时，$d_{model}=128$ 的峰值学习率约 0.0063，1500 步时 `seq_acc` 在 0.88 到 0.97 之间来回跳；系数降到 0.5 并训练 2000 步后稳定。
 3. **和 `nn.TransformerEncoderLayer` 对数要关快速路径。** 推理模式下它会走融合实现，ROCm 上还会提示 “Mem Efficient attention on Current AMD GPU is still experimental”。代码里用 `torch.backends.mha.set_fastpath_enabled(False)` 关掉再比。
-4. **记图片要装 `swanlab[media]`。** `swanlab.Image` 依赖 Pillow，只装 `swanlab` 本体时会报 `The 'PIL' feature requires additional dependencies`。本地因为装了 matplotlib 顺带有 Pillow 没发现，在干净的 CI 环境里才暴露。现在缺 Pillow 时只跳过图片、照常记标量。
-5. **CPU 线程打架。** 机器负载高时，ROCm 版 PyTorch 在 CPU 上跑单测很慢（14 个用例 300 多秒）；设 `OMP_NUM_THREADS=8` 后，CPU 版 PyTorch 2.4 秒跑完。
+4. **`offline` 模式的日志 `swanlab watch` 看不了。** 用 `offline` 写的目录，`swanlab watch` 能起服务，但接口报 `Get list experiments failed: Cannot use uninitialized Proxy`；同样，没装 dashboard 时用 `local` 写的目录也是这样。要本地看就装 `swanlab[dashboard]` 再用 `local`；`offline` 的日志只能 `swanlab sync` 上传后看。
+5. **`description` 不能传空字符串。** `swanlab.init(description="")` 会报 pydantic 的 `ValidationError`，没有描述时传 `None` 或者不传。
+6. **记图片、音频要装 `swanlab[media]`。** `swanlab.Image` 依赖 Pillow，只装 `swanlab` 本体时会报 `The 'PIL' feature requires additional dependencies`。`swanlab.Audio` 同理依赖 soundfile。本地因为装了 matplotlib 顺带有 Pillow 没发现，在干净的 CI 环境里才暴露。现在缺 Pillow 时只跳过图片、照常记标量。
+7. **CPU 线程打架。** 机器负载高时，ROCm 版 PyTorch 在 CPU 上跑单测很慢（14 个用例 300 多秒）；设 `OMP_NUM_THREADS=8` 后，CPU 版 PyTorch 2.4 秒跑完。
 
 ## 参考资料
 
