@@ -1,0 +1,125 @@
+# 第 1 章 Transformer 四大组件手搓，并用 SwanLab 记录（AMD）
+
+对着第 1 章第 4 节，把正余弦位置编码、多头注意力、层归一化 + 残差、前馈网络各写一遍，然后做三件事：
+
+1. **对数**：权重拷给 PyTorch 自带的 `nn.MultiheadAttention` / `nn.LayerNorm` / `nn.TransformerEncoderLayer`，比输出差多少；
+2. **测速**：论文参数（$d_{model}=512, h=8, d_{ff}=2048, N=6$）下前向一次多久；
+3. **训练**：用这些组件拼一个只有解码器的小模型，学“把 8 位数字倒过来写”，再把位置编码去掉做对照，看 4.1 节那句“自注意力本身不具备对输入顺序的感知能力”到底有多大影响。
+
+曲线和图都记到 [SwanLab](https://docs.swanlab.cn)，用法参考 [Diy-LLM 的 SwanLab 使用介绍](https://datawhalechina.github.io/diy-llm/chapter1/swanlab%E4%BD%BF%E7%94%A8%E4%BB%8B%E7%BB%8D.html)。
+
+## 环境
+
+| 项目 | 值 |
+|------|----|
+| GPU | AMD Radeon 8060S（Strix Halo 核显，gfx1151），与 CPU 共享内存，PyTorch 看到 61.4 GB |
+| 驱动 / 运行时 | Linux 7.0.0-44 内核自带 amdgpu；ROCm 7.13（随 PyTorch nightly 打包，HIP 7.13.26183） |
+| PyTorch | 2.10.0+rocm7.13.0a20260513（`https://rocm.nightlies.amd.com/v2/gfx1151/`） |
+| Python | 3.12.14 |
+| SwanLab | 0.10.7 |
+| SGLang | 本记录不涉及 SGLang，只用 PyTorch |
+| 代码 | 本目录 `transformer_ch1.py`、`test_transformer_ch1.py`、`run.sh` |
+
+## 怎么跑
+
+### 本地
+
+```bash
+cd community/ch/builds/第1章_Transformer组件手搓
+
+# 方式一：一键（自动建 .venv、装对应 PyTorch、跑单测和全部实验，结果在 results/ 下）
+bash run.sh
+# Strix Halo（gfx1151）官方 ROCm 轮子还不支持，换成 AMD 的 nightly 源：
+TORCH_INDEX=https://rocm.nightlies.amd.com/v2/gfx1151/ bash run.sh
+
+# 方式二：已经有装好 PyTorch 的环境
+pip install 'swanlab[dashboard]'
+python -m unittest -v test_transformer_ch1.py
+python transformer_ch1.py check                       # 对数
+python transformer_ch1.py bench                       # 测速
+python transformer_ch1.py train --swanlab-mode local  # 训练，带位置编码
+python transformer_ch1.py train --swanlab-mode local --no-pe   # 去掉位置编码
+swanlab watch ./swanlog                               # 浏览器打开 http://127.0.0.1:5092
+```
+
+AMD 的 ROCm 版 PyTorch 也是通过 `torch.cuda` 调用 GPU，所以代码里不用区分厂商，`--device cuda` 在 AMD 上同样成立。
+
+SwanLab 四种模式：`local` 需要 `swanlab[dashboard]`，用 `swanlab watch` 本地看；`offline` 只写文件，之后 `swanlab sync` 上传；`online` 要先 `swanlab login`；`disabled` 不记录。`run.sh` 默认用 `offline`，不需要账号。
+
+### RunPod（AMD MI300X）
+
+选 AMD 的 MI300X 机器，镜像用 RunPod 提供的 ROCm PyTorch 模板，PyTorch 已装好：
+
+```bash
+git clone -b community/ch1-build-amd https://github.com/<你的用户名>/zero-to-sglang.git
+cd zero-to-sglang/community/ch/builds/第1章_Transformer组件手搓
+pip install 'swanlab[dashboard]'
+SKIP_INSTALL=1 RUN_TAG=runpod-mi300x bash run.sh
+```
+
+远程机器上看曲线，用 SSH 端口转发把 5092 拿回本地，再在机器上 `swanlab watch results/<目录>/swanlog`；或者 `swanlab login` 后 `swanlab sync results/<目录>/swanlog/run-*` 传到云端。
+
+## 结果（本地 Radeon 8060S）
+
+### 对数
+
+```text
+[check] pe_formula_err       1.009e-08  (<= 1e-06)  OK
+[check] mha_max_err          8.345e-07  (<= 0.0001)  OK
+[check] layernorm_max_err    1.907e-06  (<= 0.0001)  OK
+[check] block_max_err        1.192e-06  (<= 0.0001)  OK
+[check] causal_leak          0.000e+00  (<= 0)  OK
+[check] block_params         3152384 == 3152384  OK
+```
+
+- 手搓的多头注意力、LayerNorm、整个 Post-Norm 块和 PyTorch 自带实现的最大绝对误差都在 1e-6 量级，是 FP32 舍入的水平；CPU 上同样通过。
+- `causal_leak`：只改最后一个位置的输入，前面所有位置的输出一点都不变，说明因果掩码没有漏。
+- 一个块的参数量 3,152,384，和手算 $4d^2+4d + 2d\,d_{ff}+d_{ff}+d + 4d$ 完全一致：注意力 1,050,624，FFN 2,099,712，两个 LayerNorm 2,048。FFN 占了三分之二。
+
+### 测速
+
+$B=8, L=256$，6 层，只做前向：
+
+```text
+[bench] float32   B=8 L=256 N=6  27.07 ms  75642 tok/s  3.09 TFLOP/s
+[bench] bfloat16  B=8 L=256 N=6  10.79 ms  189797 tok/s  7.76 TFLOP/s
+```
+
+BF16 比 FP32 快约 2.5 倍。测的时候机器上还跑着别的服务（负载均值在 50 左右），数字只当量级参考。
+
+### 训练：位置编码去掉会怎样
+
+小模型：$d_{model}=128, h=4, d_{ff}=512$，2 层，Adam($\beta_1=0.9, \beta_2=0.98$) 加论文 5.3 节的 warmup 学习率（warmup 200 步，系数 0.5），batch 128，2000 步。任务是输入 8 位随机数字、一个分隔符，模型接着把这 8 位倒着写出来，只在分隔符之后算损失。评测用 1024 条没见过的样本；`seq_acc` 是 8 位全对的比例。
+
+| seed | 有 PE：token 准确率 | 有 PE：整串全对 | 无 PE：token 准确率 | 无 PE：整串全对 |
+|------|------|------|------|------|
+| 0 | 0.996 | 0.968 | 0.784 | 0.145 |
+| 1 | 0.994 | 0.952 | 0.790 | 0.140 |
+| 2 | 0.999 | 0.996 | 0.824 | 0.194 |
+
+每组训练在这块核显上 16 秒左右。
+
+<img src="./images/1-attention-pe-vs-nope.png" alt="有无位置编码时最后一层注意力对比" width="800">
+
+左边有位置编码：分隔符 `|` 之后，每个输出位置的注意力集中在它的“镜像”输入位置上，形成一条反对角线。右边没有位置编码：注意力糊成一片，模型分不清该抄哪一位。
+
+无 PE 时 token 准确率仍有 0.78 左右，而不是瞎猜的 0.1。原因是因果掩码本身泄露了一点位置信息：第 $t$ 个位置只能看到前 $t$ 个 token，靠“能看到多少个”可以大致推出自己在哪，但精度不够，整串全对的比例只有 15% 左右。
+
+<img src="./images/1-pe-heatmap.png" alt="正余弦位置编码热力图" width="800">
+
+位置编码本身：左边的低维频率高，相邻位置差别大；越往右频率越低，变化越慢。和 4.1 节说的“低维度对应高频，高维度对应低频”一致。单测里还验证了 4.1 节的另一条性质：$PE(pos+k)$ 等于 $PE(pos)$ 在每对 $(2i, 2i+1)$ 维度上旋转一个只和 $k$ 有关的角度。
+
+## 踩到的坑
+
+1. **SwanLab `local` 模式要装 dashboard。** 只 `pip install swanlab` 时，`mode="local"` 会报 `ImportError: Please install swanboard to use 'local' mode`，数据照样写下来，但 `swanlab watch` 用不了。装 `swanlab[dashboard]`，或者改用 `offline`。
+2. **论文的学习率在小模型上末段震荡。** 直接用论文公式（系数 1.0）时，$d_{model}=128$ 的峰值学习率约 0.0063，1500 步时 `seq_acc` 在 0.88 到 0.97 之间来回跳；系数降到 0.5 并训练 2000 步后稳定。
+3. **和 `nn.TransformerEncoderLayer` 对数要关快速路径。** 推理模式下它会走融合实现，ROCm 上还会提示 “Mem Efficient attention on Current AMD GPU is still experimental”。代码里用 `torch.backends.mha.set_fastpath_enabled(False)` 关掉再比。
+4. **CPU 线程打架。** 机器负载高时，ROCm 版 PyTorch 在 CPU 上跑单测很慢（14 个用例 300 多秒）；设 `OMP_NUM_THREADS=8` 后，CPU 版 PyTorch 2.4 秒跑完。
+
+## 参考资料
+
+- [第 1 章 LLM 入门](../../../../course-material/ch/part1/第1章_LLM入门.md)
+- [Attention Is All You Need](https://arxiv.org/abs/1706.03762)：位置编码公式（3.5 节）、嵌入乘 $\sqrt{d_{model}}$（3.4 节）、学习率（5.3 节）
+- [Layer Normalization](https://arxiv.org/abs/1607.06450)
+- [Diy-LLM：SwanLab 使用介绍](https://datawhalechina.github.io/diy-llm/chapter1/swanlab%E4%BD%BF%E7%94%A8%E4%BB%8B%E7%BB%8D.html)
+- [SwanLab 文档](https://docs.swanlab.cn)
