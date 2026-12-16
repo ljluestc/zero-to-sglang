@@ -23,3 +23,4 @@ Fork，从 `main` 切分支，写完提 PR。提之前把 [PR 要求](./PR_requi
 | 日期 | 目录 | 标题 | 作者 |
 |------|------|------|------|
 | 2026-09-14 | `notes/` | [llm-engine-viz：交互式 LLM 推理可视化](./notes/llm-engine-viz/原理可视化.md) | [KevinEZ06](https://github.com/KevinEZ06) |
+| 2026-12-15 | `builds/` | [第 4 章 KV Cache 手搓：生命周期、显存公式、分页与前缀复用（AMD / NVIDIA）](./builds/第4章_KVCache手搓/第4章KVCache手搓记录.md) | [ljluestc](https://github.com/ljluestc) |
