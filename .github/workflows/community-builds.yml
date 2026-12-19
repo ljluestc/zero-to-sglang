@@ -1,0 +1,47 @@
+# 社区专区 builds/ 里带代码的复现记录：在 CPU 上跑它们自带的单元测试（test_*.py）。
+# 只在改到 community/*/builds/ 时触发；整轮约两分钟（大头是装 CPU 版 PyTorch）。
+name: Community builds
+
+on:
+  pull_request:
+    paths:
+      - 'community/*/builds/**'
+      - '.github/workflows/community-builds.yml'
+  workflow_dispatch:
+
+jobs:
+  unittest:
+    name: Build tests (Python ${{ matrix.python }}, CPU)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.10', '3.12']
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install CPU PyTorch and SwanLab
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+          python -m pip install 'swanlab[dashboard,media]' numpy
+
+      - name: Run every build's tests
+        env:
+          OMP_NUM_THREADS: '2'
+        run: |
+          set -e
+          found=0
+          while IFS= read -r -d '' t; do
+            found=1
+            echo "::group::$t"
+            (cd "$(dirname "$t")" && python -m unittest -v "$(basename "$t")")
+            echo "::endgroup::"
+          done < <(find community -path '*/builds/*' -name 'test_*.py' -print0)
+          [ "$found" = 1 ] || echo "no build tests found"
