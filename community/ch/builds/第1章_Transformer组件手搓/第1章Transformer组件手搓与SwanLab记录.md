@@ -1,4 +1,4 @@
-# 第 1 章 Transformer 四大组件手搓，并用 SwanLab 记录（AMD）
+# 第 1 章 Transformer 四大组件手搓，并用 SwanLab 记录（AMD / NVIDIA）
 
 对着第 1 章第 4 节，把正余弦位置编码、多头注意力、层归一化 + 残差、前馈网络各写一遍，然后做三件事：
 
@@ -138,6 +138,47 @@ BF16 比 FP32 快 2.5 到 4 倍。测的时候机器上还跑着别的服务（�
 <img src="./images/1-pe-heatmap.png" alt="正余弦位置编码热力图" width="800">
 
 位置编码本身：左边的低维频率高，相邻位置差别大；越往右频率越低，变化越慢。和 4.1 节说的“低维度对应高频，高维度对应低频”一致。单测里还验证了 4.1 节的另一条性质：$PE(pos+k)$ 等于 $PE(pos)$ 在每对 $(2i, 2i+1)$ 维度上旋转一个只和 $k$ 有关的角度。
+
+## NVIDIA（RunPod RTX 3070）
+
+同一个分支，在 RunPod 社区云上开一台 RTX 3070 8 GB（镜像 `runpod/pytorch:3.1.0-cu1320-torch280-ubuntu2404`，自带 PyTorch 2.8.0+cu129、Python 3.12.3，驱动 595.99.02）：
+
+```bash
+git clone --depth 1 -b community/ch1-build-amd https://github.com/ljluestc/zero-to-sglang.git
+cd zero-to-sglang/community/ch/builds/第1章_Transformer组件手搓
+pip install 'swanlab[dashboard,media]' numpy
+OMP_NUM_THREADS=8 SKIP_INSTALL=1 RUN_TAG=runpod-rtx3070 bash run.sh
+```
+
+16 个单测全部通过，SwanLab 检查 5 项通过、1 项（sync）跳过，退出码 0，整个 run.sh 约 5 分钟。
+
+### 对数
+
+```text
+[check] pe_formula_err       1.009e-08  (<= 1e-06)  OK
+[check] mha_max_err          3.576e-07  (<= 0.0001)  OK
+[check] layernorm_max_err    1.431e-06  (<= 0.0001)  OK
+[check] block_max_err        9.537e-07  (<= 0.0001)  OK
+[check] causal_leak          0.000e+00  (<= 0)  OK
+[check] block_params         3152384 == 3152384  OK
+```
+
+### 测速
+
+```text
+[bench] float32   B=8 L=256 N=6  13.24 ms  154651 tok/s  6.32 TFLOP/s
+[bench] bfloat16  B=8 L=256 N=6  5.24 ms  390825 tok/s  15.98 TFLOP/s
+```
+
+### 训练
+
+| seed | 有 PE：token 准确率 | 有 PE：整串全对 | 无 PE：token 准确率 | 无 PE：整串全对 |
+|------|------|------|------|------|
+| 0 | 0.998 | 0.980 | 0.811 | 0.171 |
+| 1 | 0.999 | 0.990 | 0.809 | 0.170 |
+| 2 | 0.998 | 0.987 | 0.810 | 0.167 |
+
+每组约 30 秒。结论和 AMD 一致：有 PE 整串全对 0.98 到 0.99，无 PE 约 0.17。同一个 seed 在两块卡上的数字不完全一样，算子的累加顺序不同，训练会把差异放大。
 
 ## 踩到的坑
 
